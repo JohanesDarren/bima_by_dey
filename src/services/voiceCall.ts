@@ -3,11 +3,13 @@ import type { TurnRunner } from './ai/conversationTurn';
 import { describeError } from './errors';
 import { VOICE_MAX_WORDS } from '../utils/assistantText';
 import { VOICE_PERSONA, VOICE_RULES } from '../prompts/chefPrompt';
+import { judgeTranscript } from '../utils/voiceGate';
 import { reduceVoiceCall, initialVoiceCallState } from './voiceCallMachine';
 import type {
   MicPrepareOutcome,
   VoiceCallEffect,
   VoiceCallEvent,
+  VoiceCallMode,
   VoiceCallState,
 } from './voiceCallMachine';
 
@@ -24,7 +26,7 @@ import type {
 
 /** Penerima peristiwa dari pendengar mikrofon yang sedang menyala. */
 export interface MicSink {
-  onResult(result: { text: string; isFinal: boolean }): void;
+  onResult(result: { text: string; isFinal: boolean; confidence?: number }): void;
   onError(error: { code: string; message: string }): void;
   /** Pendengar berhenti sendiri (diam terlalu lama, selesai satu kalimat, dll). */
   onEnd(): void;
@@ -55,6 +57,8 @@ export interface VoiceCallContext {
   recipeName?: string;
   stepLabel?: string;
   recipeIngredients?: string;
+  /** Daftar SEMUA langkah bernomor; dipakai menjawab "langkah nomor N apa?". */
+  stepsDigest?: string;
 }
 
 export interface VoiceCallDeps {
@@ -66,6 +70,8 @@ export interface VoiceCallDeps {
   schedule?: (fn: () => void, delayMs: number) => () => void;
   /** Catatan teknis (bukan untuk pengguna). Bawaan: console.warn. */
   warn?: (message: string, error?: unknown) => void;
+  /** Cara mikrofon dikendalikan. Bawaan: 'auto' (mikrofon menyala terus). */
+  mode?: VoiceCallMode;
 }
 
 export interface VoiceCall {
@@ -74,6 +80,10 @@ export interface VoiceCall {
   subscribe(listener: () => void): () => void;
   /** Mulai (atau mulai ulang) panggilan: nyalakan mikrofon. */
   start(): void;
+  /** Mode push: tombol DITEKAN — mulai merekam. Diabaikan pada mode auto. */
+  pressStart(): void;
+  /** Mode push: tombol DILEPAS — akhiri rekaman dan proses pertanyaannya. */
+  pressEnd(): void;
   /**
    * Akhiri panggilan. `keepHistory` dipakai tombol MATIKAN MIKROFON: mute lalu
    * nyalakan lagi tidak boleh menghapus memori percakapan.
@@ -98,8 +108,14 @@ function buildPrompt(context: VoiceCallContext, question: string): string {
   return [
     VOICE_PERSONA,
     `Resep: ${context.recipeName || 'belum dipilih'}.`,
-    `Langkah aktif: ${context.stepLabel || 'tidak ada'}.`,
-    `Bahan resep ini: ${context.recipeIngredients || 'belum tercatat'}.`,
+    `Bahan seluruh resep (bukan bahan satu langkah tertentu): ${context.recipeIngredients || 'belum tercatat'}.`,
+    // Semua langkah dikirim bernomor: pengguna sering menyebut nomor langkah, dan
+    // tanpa daftar ini jawaban hanya bisa diambil dari langkah yang sedang terbuka.
+    context.stepsDigest ? `Daftar langkah:\n${context.stepsDigest}` : '',
+    // Dikutip dan ditandai tegas supaya model tidak mengganti bahannya dengan bahan
+    // lain dari daftar di atas (penyebab jawaban "rebus dada ayam" untuk langkah
+    // yang sebenarnya berbunyi "rebus beras sorgum").
+    `Isi langkah aktif (KUTIPAN RESEP, jangan diubah atau diganti bahannya): "${context.stepLabel || 'tidak ada'}"`,
     `Profil: ${context.segment.ageGroup || 'umum'}, ${context.segment.condition || 'umum'}.`,
     // Aturan dasar versi upstream apa adanya + tambahan kita, disimpan di
     // chefPrompt.ts supaya bentuk jawaban Chef dan suara tidak berkelahi.
@@ -115,7 +131,7 @@ export function createVoiceCall(deps: VoiceCallDeps): VoiceCall {
   const schedule = deps.schedule ?? defaultSchedule;
   const warn = deps.warn ?? ((message, error) => console.warn(message, error));
 
-  let state = initialVoiceCallState();
+  let state = initialVoiceCallState(deps.mode ?? 'auto');
   let turn: { close: () => void } | null = null;
   let cancelRestart: (() => void) | null = null;
   const listeners = new Set<() => void>();
@@ -148,8 +164,16 @@ export function createVoiceCall(deps: VoiceCallDeps): VoiceCall {
       case 'start-mic':
         try {
           port.startMic({
-            onResult: ({ text, isFinal }) =>
-              dispatch({ type: 'heard', generation: effect.generation, text, isFinal }),
+            onResult: ({ text, isFinal, confidence }) => {
+              // Mode bebas-tangan: mikrofon menyala sendiri, jadi hasil pengenal
+              // disaring dulu. Kebisingan dapur ("eh", "ya", salah dengar pendek)
+              // dibuang tanpa suara supaya tidak memicu jawaban yang tidak diminta.
+              if (isFinal && state.mode === 'handsfree') {
+                const verdict = judgeTranscript(text, confidence ?? -1);
+                if (!verdict.accept) return;
+              }
+              dispatch({ type: 'heard', generation: effect.generation, text, isFinal });
+            },
             onError: ({ code, message }) =>
               dispatch({ type: 'mic-error', generation: effect.generation, code, message }),
             onEnd: () => dispatch({ type: 'mic-ended', generation: effect.generation }),
@@ -243,6 +267,8 @@ export function createVoiceCall(deps: VoiceCallDeps): VoiceCall {
       return () => listeners.delete(listener);
     },
     start: () => dispatch({ type: 'start' }),
+    pressStart: () => dispatch({ type: 'press-start', generation: state.generation }),
+    pressEnd: () => dispatch({ type: 'press-end', generation: state.generation }),
     stop: (options) => dispatch({ type: 'stop', keepHistory: options?.keepHistory }),
     // Sengaja tak mematikan controller selamanya: React StrictMode (dev) menjalankan
     // cleanup lalu memasang ulang efek pada instance yang sama.

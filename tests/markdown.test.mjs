@@ -12,13 +12,11 @@
  * tidak boleh mengubahnya); seam 1 mengunci kontrak inti itu sendiri.
  */
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileForTest } from './compileForTest.mjs';
+import { compileForTest, testBuildDir } from './compileForTest.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(HERE, '.compiled-markdown');
+const OUT = testBuildDir('markdown');
 
 const require = compileForTest({
   sources: ['src/utils/markdown.ts', 'src/utils/cleanText.ts', 'src/utils/assistantText.ts'],
@@ -93,7 +91,10 @@ test('cleanFoodText: markdown dibuang, keterangan kurung sampah dibuang', () => 
     assert.equal(cleanFoodText(input), expected, JSON.stringify(input));
   }
   assert.equal(cleanFoodText('1 sdt garam (halus)', { notes: 'all' }), '1 sdt garam');
-  assert.equal(cleanFoodText('Kocok telur sampai mengembang dan pucat', { maxLength: 20 }), 'Kocok telur sampai…');
+  assert.equal(
+    cleanFoodText('Kocok telur sampai mengembang dan pucat', { maxLength: 20 }),
+    'Kocok telur sampai…',
+  );
 });
 
 // ---------------------------------------------------------------------------

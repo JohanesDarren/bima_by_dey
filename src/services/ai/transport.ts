@@ -3,6 +3,7 @@ import {
   KROOMBOX_API_KEY,
   KROOMBOX_BASE_URL,
   KROOMBOX_CHAT_ENDPOINT,
+  KROOMBOX_MODEL,
 } from '../../lib/kroomboxConfig';
 import { CircuitBreaker, CircuitOpenError } from '../breaker';
 import { completeJsonSlice } from './json';
@@ -107,10 +108,19 @@ export function streamKroomboxChat(
     body: JSON.stringify({
       message: req.message,
       history: req.history ?? [],
-      model: req.model ?? null,
+      // Model DIPATOK. Diukur 2026-10-26 dengan prompt yang sama:
+      //   model null                                  → 60 detik tanpa satu byte
+      //   kc/nvidia/nemotron-3-ultra-550b-a55b:free   → 1,5 detik, jawaban benar
+      // Rute default server sudah tidak melayani; tanpa patokan ini menu gagal dimuat.
+      model: req.model ?? KROOMBOX_MODEL,
       // Default MATI: retrieval di sisi server terbukti tidak relevan untuk app ini
       // (sumber terukur skor ≈0.005, +3-13 detik per permintaan). Nyalakan hanya bila
       // pemanggil memang memintanya secara eksplisit.
+      //
+      // Terukur ulang 2026-10-26 dengan prompt menu yang sama:
+      //   useRag true  → 180 detik tanpa satu byte (habis waktu)
+      //   useRag false → 8,5 detik, JSON valid
+      // Jangan diubah tanpa mengukur ulang; ini yang membuat menu gagal dimuat.
       useRag: req.useRag ?? false,
       // Selalu streaming: jawaban RAG terstruktur bisa makan 1-4 menit, dan
       // sambungan SSE menjaga proxy tetap hidup (menghindari 502 gateway).
@@ -293,8 +303,10 @@ function collectKroomboxStream(req: StreamRequest): Promise<string> {
             if (settled) return;
             armIdle();
             // Data yang kita butuhkan sudah lengkap → tutup sekarang, jangan tunggu
-            // server selesai menulis prosa tambahan.
-            const ready = completeJsonSlice(text);
+            // server selesai menulis prosa tambahan. JSON hanya bisa menjadi utuh pada
+            // token yang membawa kurung tutup, jadi token lain tidak perlu memindai
+            // ulang seluruh teks (dulu dipindai tiap token: makin panjang makin lambat).
+            const ready = /[}\]]/.test(token) ? completeJsonSlice(text) : null;
             if (ready) {
               // Data lengkap = server sehat; pastikan pemutus ikut kembali normal.
               chatBreaker.onSuccess();

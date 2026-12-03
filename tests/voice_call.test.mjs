@@ -8,13 +8,11 @@
  * Dijalankan dengan `npm test`; sumber dikompilasi lewat tests/compileForTest.mjs.
  */
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compileForTest } from './compileForTest.mjs';
+import { compileForTest, testBuildDir } from './compileForTest.mjs';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const OUT = path.join(HERE, '.compiled-voice');
+const OUT = testBuildDir('voice');
 
 const require = compileForTest({
   sources: [
@@ -514,8 +512,9 @@ test('controller: kalimat final → giliran dijalankan dengan prompt berisi kont
   assert.equal(turn.request.question, 'berapa lama?');
   assert.equal(turn.request.maxTokens, 150);
   assert.match(turn.request.prompt, /Resep: Nasi Goreng\./);
-  assert.match(turn.request.prompt, /Langkah aktif: Tumis bawang\./);
-  assert.match(turn.request.prompt, /Bahan resep ini: nasi, bawang\./);
+  // Langkah aktif kini DIKUTIP dan ditandai, bukan sekadar ditempel.
+  assert.match(turn.request.prompt, /Isi langkah aktif \(KUTIPAN RESEP[^)]*\): "Tumis bawang"/);
+  assert.match(turn.request.prompt, /Bahan seluruh resep[^:]*: nasi, bawang\./);
   assert.match(turn.request.prompt, /dewasa, umum/);
   assert.ok(turn.request.prompt.endsWith('Pertanyaan: berapa lama?'));
 
