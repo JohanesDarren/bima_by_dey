@@ -40,18 +40,13 @@ test('useRag default MATI — keputusan kecepatan rekan tim dipertahankan', () =
   );
 });
 
-test('model dipatok — rute default server tidak melayani', () => {
-  // Diukur 2026-10-26: model null → 60 detik tanpa byte; nemotron → 1,5 detik.
+test('model tidak dipatok — server llmsorgum yang memilih', () => {
   assert.match(
     transport,
-    /model:\s*req\.model\s*\?\?\s*KROOMBOX_MODEL/,
-    'model harus dipatok ke KROOMBOX_MODEL',
-  );
-  assert.doesNotMatch(
-    transport,
     /model:\s*req\.model\s*\?\?\s*null/,
-    'model null menggantung tanpa jawaban',
+    'tanpa req.model, pilihan model diserahkan ke server',
   );
+  assert.doesNotMatch(transport, /KROOMBOX_MODEL/, 'tidak boleh ada model hardcode');
 });
 
 test('streaming tetap menyala', () => {

@@ -3,7 +3,6 @@ import {
   KROOMBOX_API_KEY,
   KROOMBOX_BASE_URL,
   KROOMBOX_CHAT_ENDPOINT,
-  KROOMBOX_MODEL,
 } from '../../lib/kroomboxConfig';
 import { CircuitBreaker, CircuitOpenError } from '../breaker';
 import { completeJsonSlice } from './json';
@@ -108,11 +107,9 @@ export function streamKroomboxChat(
     body: JSON.stringify({
       message: req.message,
       history: req.history ?? [],
-      // Model DIPATOK. Diukur 2026-10-26 dengan prompt yang sama:
-      //   model null                                  → 60 detik tanpa satu byte
-      //   kc/nvidia/nemotron-3-ultra-550b-a55b:free   → 1,5 detik, jawaban benar
-      // Rute default server sudah tidak melayani; tanpa patokan ini menu gagal dimuat.
-      model: req.model ?? KROOMBOX_MODEL,
+      // Model TIDAK dipatok: server llmsorgum yang memilih (null = rute default server).
+      // Pemanggil tetap boleh meminta model tertentu lewat `req.model`.
+      model: req.model ?? null,
       // Default MATI: retrieval di sisi server terbukti tidak relevan untuk app ini
       // (sumber terukur skor ≈0.005, +3-13 detik per permintaan). Nyalakan hanya bila
       // pemanggil memang memintanya secara eksplisit.
